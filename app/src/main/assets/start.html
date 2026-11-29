@@ -429,6 +429,10 @@ body.installing .go { animation: breathe 2.6s ease-in-out infinite; }
         <div class="tx"><div class="nm">대화 중 화면 켜 두기</div><div class="ds">드림랜드를 보는 동안 화면이 저절로 꺼지지 않아요. 긴 답장이나 읽어 주기를 들을 때 편해요.</div></div>
         <button class="sw" role="switch" id="keepScreen" aria-checked="false"></button>
       </div>
+      <div class="row">
+        <div class="tx"><div class="nm">애니메이션 끄기</div><div class="ds">꿈속으로 들어가고 나올 때 바퀴가 날아가거나 첫 화면이 떠오르는 움직임 없이 바로 바뀌어요.</div></div>
+        <button class="sw" role="switch" id="motion" aria-checked="false"></button>
+      </div>
     </div>
 
     <div class="sec">
@@ -808,7 +812,7 @@ body.installing .go { animation: breathe 2.6s ease-in-out infinite; }
   }
   function loadCfg() {
     try { cfg = JSON.parse(call('getState') || '{}'); } catch (e) { cfg = {}; }
-    if (!N) cfg = { host: '127.0.0.1', port: 4173, folder: '~/dreamland', showTermux: true, wakeLock: true, local: true, installed: true, permission: false, setup: 'mkdir -p ~/.termux && echo "allow-external-apps=true" >> ~/.termux/termux.properties && termux-reload-settings' };
+    if (!N) cfg = { host: '127.0.0.1', port: 4173, folder: '~/dreamland', showTermux: true, wakeLock: true, motion: true, local: true, installed: true, permission: false, setup: 'mkdir -p ~/.termux && echo "allow-external-apps=true" >> ~/.termux/termux.properties && termux-reload-settings' };
   }
 
   // 네이티브 → 화면
@@ -890,11 +894,11 @@ body.installing .go { animation: breathe 2.6s ease-in-out infinite; }
 
   const sw = (id, v) => $(id).setAttribute('aria-checked', String(!!v));
   // 스위치는 누르는 즉시 저장 ("저장"을 안 누르고 닫아도 남도록)
-  ['showTermux', 'wakeLock'].forEach(id => $(id).addEventListener('click', () => { sw(id, $(id).getAttribute('aria-checked') !== 'true'); saveNow(); }));
+  ['showTermux', 'wakeLock', 'motion'].forEach(id => $(id).addEventListener('click', () => { sw(id, $(id).getAttribute('aria-checked') !== 'true'); saveNow(); }));
   ['folder', 'port', 'host'].forEach(id => $(id).addEventListener('change', () => saveNow()));
   function fillSettings() {
     loadCfg();
-    sw('showTermux', cfg.showTermux); sw('wakeLock', cfg.wakeLock);
+    sw('showTermux', cfg.showTermux); sw('wakeLock', cfg.wakeLock); sw('motion', cfg.motion === false);
     $('folder').value = cfg.folder || ''; $('port').value = cfg.port || ''; $('host').value = cfg.host || '';
     $('port').classList.remove('bad');
     fillLink();
@@ -1105,14 +1109,14 @@ body.installing .go { animation: breathe 2.6s ease-in-out infinite; }
   function saveNow() {
     let port = Number($('port').value || 4173);
     if (!(port >= 1 && port <= 65535)) { $('port').classList.add('bad'); port = cfg.port || 4173; }
-    const out = { showTermux: $('showTermux').getAttribute('aria-checked') === 'true', wakeLock: $('wakeLock').getAttribute('aria-checked') === 'true',
+    const out = { showTermux: $('showTermux').getAttribute('aria-checked') === 'true', wakeLock: $('wakeLock').getAttribute('aria-checked') === 'true', motion: $('motion').getAttribute('aria-checked') !== 'true',
       folder: $('folder').value.trim() || '~/dreamland', port, host: $('host').value.trim() || '127.0.0.1' };
     call('saveSettings', JSON.stringify(out));
     Object.assign(cfg, out); render();
   }
   $('save').addEventListener('click', () => closeSheets());
   $('reset').addEventListener('click', () => {
-    sw('showTermux', true); sw('wakeLock', true);
+    sw('showTermux', true); sw('wakeLock', true); sw('motion', false);
     $('folder').value = '~/dreamland'; $('port').value = '4173'; $('host').value = '127.0.0.1';
     $('port').classList.remove('bad');
     saveNow(); toast('기본값으로 돌렸어요');
@@ -1132,9 +1136,11 @@ body.installing .go { animation: breathe 2.6s ease-in-out infinite; }
   window.dl.toast = toast;
   // 들어가기. hero = 드림랜드 캐릭터 화면의 바퀴(w) · 가운데 원(c) 자리 → 첫 화면의 바퀴를 그 자리 · 크기로 옮기고 분홍 달 원을 캐릭터 원에 맞춘다
   // (그다음 앱이 첫 화면을 걷어 내면 같은 자리에 드림랜드 바퀴가 보인다). 자리를 모르면 예전처럼 빨려 들어가기
-  window.dl.entering = hero => {
+  // still = 움직임을 꺼 둠: 시트만 닫고 그대로 (앱이 첫 화면을 바로 걷어 낸다)
+  window.dl.entering = (hero, still) => {
     if (introOn) { introOn = false; cfg.onboarded = true; }
     closeSheets(); render();
+    if (still) return;
     const wh = document.querySelector('.stage .wheel'), core = wh.querySelector('.core');
     if (!hero || !hero.w) { document.body.classList.add('entering'); return; }
     const r = wh.getBoundingClientRect(), c = core.getBoundingClientRect();

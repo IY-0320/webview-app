@@ -68,6 +68,7 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_FOLDER = "folder"
         private const val KEY_SHOW_TERMUX = "show_termux"
         private const val KEY_WAKE_LOCK = "wake_lock"
+        private const val KEY_MOTION = "motion"
         private const val KEY_ONBOARDED = "onboarded"    // 처음 질문(이미 쓰는지 / 처음인지)에 답했는지
         private const val KEY_SETUP_DONE = "setup_done"  // 설치 안내 02(외부 앱 허용)를 했다고 표시했는지
         private const val KEY_LEFT_AT_START = "left_at_start"  // 첫 화면에서 뒤로가기로 나갔는지 (다음에 켤 때 바로 들어가지 않음)
@@ -205,6 +206,10 @@ class MainActivity : AppCompatActivity() {
     private var wakeLock: Boolean
         get() = prefs.getBoolean(KEY_WAKE_LOCK, true)
         set(v) = prefs.edit().putBoolean(KEY_WAKE_LOCK, v).apply()
+    /** 들어가고 나올 때 움직임 (바퀴 날아가기 · 빨려 들어가기 · 떠오르기). 끄면 바로 바뀐다 */
+    private var motion: Boolean
+        get() = prefs.getBoolean(KEY_MOTION, true)
+        set(v) = prefs.edit().putBoolean(KEY_MOTION, v).apply()
     private var onboarded: Boolean
         get() = prefs.getBoolean(KEY_ONBOARDED, false)
         set(v) = prefs.edit().putBoolean(KEY_ONBOARDED, v).apply()
@@ -728,7 +733,7 @@ class MainActivity : AppCompatActivity() {
         startView.bringToFront()
         startView.animate().cancel()
         startChrome(true)
-        if (smooth && dreamView.visibility == View.VISIBLE) {
+        if (smooth && motion && dreamView.visibility == View.VISIBLE) {
             startView.alpha = 0f
             startView.visibility = View.VISIBLE
             js("dl.enterDone && dl.enterDone(true)")
@@ -899,7 +904,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun enterDream(key: String? = null) {
         val url = serverUrl
-        js("dl.entering && dl.entering()")
+        // 움직임을 껐으면 첫 화면은 시트만 닫고(빨려 들어가기 없이) 바로 걷어 낸다
+        js(if (motion) "dl.entering && dl.entering()" else "dl.entering && dl.entering(null, true)")
         // 지금 드림랜드 화면이 드림랜드가 아니면(빈 페이지 · 오류 페이지) 새로 불러온다
         if (dreamLoadedUrl != url || !onServer(dreamView.url)) {
             clearHistoryWhenLoaded = true
@@ -916,7 +922,7 @@ class MainActivity : AppCompatActivity() {
         dreamHidden(false)
         startView.bringToFront()
         val token = ++enterToken
-        measureHero(token, SystemClock.elapsedRealtime())
+        if (motion) measureHero(token, SystemClock.elapsedRealtime()) else revealDream(token, instant = true)
     }
 
     private var enterToken = 0
@@ -927,19 +933,33 @@ class MainActivity : AppCompatActivity() {
      */
     private val HERO_JS = """(function(){
   if (document.readyState !== 'complete') return '';
+  var app = document.getElementById('app'), drawn = !!(app && app.firstElementChild);
+  // 캐릭터 화면(.hm-hero)이 아예 없을 때만 "원 없음". 캐릭터 화면인데 원이 아직 안 잡히면(막 보이는 중 · 움직이는 중) 예전처럼 기다린다
+  if (!document.querySelector('.hm-hero')) return drawn ? 'none' : '';
   var w = document.querySelector('.hm-hero .hm-wheel'), c = document.querySelector('.hm-hero .hm-core');
+  // 캐릭터 화면을 아래로 내려 둔 상태(맨 위가 아님)면 원 없음과 같게 본다
+  if (window.scrollY > 4) return 'none';
+  for (var p = w && w.parentElement; p; p = p.parentElement) if (p.scrollTop > 4) return 'none';
   if (!w || !c || !w.offsetParent) return '';
   var a = w.getBoundingClientRect(), b = c.getBoundingClientRect();
   if (a.width < 40 || a.bottom < 0 || a.top > innerHeight) return '';
   return JSON.stringify({ w: { x: a.left, y: a.top, w: a.width, h: a.height }, c: { x: b.left, y: b.top, w: b.width, h: b.height } });
 })()"""
 
-    private fun measureHero(token: Int, since: Long) {
+    /** nones = 앞에서 "다 떴는데 원이 없음" 을 연달아 본 횟수 */
+    private fun measureHero(token: Int, since: Long, nones: Int = 0) {
         if (token != enterToken || dreamLoadedUrl == null) return
         dreamView.evaluateJavascript(HERO_JS) { raw ->
             if (token != enterToken) return@evaluateJavascript
-            val s = raw?.takeIf { it.length > 4 }?.let { runCatching { JSONObject(org.json.JSONTokener(it).nextValue() as String) }.getOrNull() }
+            val none = raw == "\"none\""
+            val s = if (none) null else raw?.takeIf { it.length > 4 }?.let { runCatching { JSONObject(org.json.JSONTokener(it).nextValue() as String) }.getOrNull() }
             when {
+                // 원이 없는 화면(대화방 등)에 있다: 기다리지 않고 바로 빨려 들어가기 (막 그려지는 중일 수 있어 두 번 보고)
+                none && nones >= 1 -> {
+                    js("dl.entering && dl.entering()")
+                    main.postDelayed({ revealDream(token) }, 380)
+                }
+                none -> main.postDelayed({ measureHero(token, since, nones + 1) }, 80)
                 s != null -> {
                     // 두 화면의 세로 위치 차이를 맞춘다 (보통 0)
                     val d = resources.displayMetrics.density
@@ -949,7 +969,7 @@ class MainActivity : AppCompatActivity() {
                     js("dl.entering && dl.entering($s)")
                     main.postDelayed({ revealDream(token) }, 560)
                 }
-                SystemClock.elapsedRealtime() - since < 700 -> main.postDelayed({ measureHero(token, since) }, 80)
+                SystemClock.elapsedRealtime() - since < 700 -> main.postDelayed({ measureHero(token, since, 0) }, 80)
                 else -> {
                     js("dl.entering && dl.entering()")
                     main.postDelayed({ revealDream(token) }, 380)
@@ -959,11 +979,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 첫 화면을 걷어 내서 뒤에 깔린 드림랜드를 보여 준다 */
-    private fun revealDream(token: Int) {
+    private fun revealDream(token: Int, instant: Boolean = false) {
         if (token != enterToken || dreamLoadedUrl == null) return   // 그 사이 불러오기에 실패했거나 다시 눌렀다
         startChrome(false)
         startView.animate().cancel()
-        startView.animate().alpha(0f).setDuration(220).withEndAction {
+        startView.animate().alpha(0f).setDuration(if (instant) 0 else 220).withEndAction {
             if (token != enterToken) return@withEndAction
             startView.visibility = View.GONE
             startView.alpha = 1f
@@ -1458,6 +1478,7 @@ class MainActivity : AppCompatActivity() {
         put("folder", folder)
         put("showTermux", showTermux)
         put("wakeLock", wakeLock)
+        put("motion", motion)
         put("local", isLocal)
         put("installed", termuxInstalled())
         put("permission", hasTermuxPermission())
@@ -1543,6 +1564,7 @@ class MainActivity : AppCompatActivity() {
             val before = serverUrl
             showTermux = o.optBoolean("showTermux", true)
             wakeLock = o.optBoolean("wakeLock", true)
+            motion = o.optBoolean("motion", true)
             folder = o.optString("folder", DEFAULT_FOLDER).trim().ifEmpty { DEFAULT_FOLDER }
             port = o.optInt("port", DEFAULT_PORT).takeIf { it in 1..65535 } ?: DEFAULT_PORT
             host = o.optString("host", DEFAULT_HOST).trim().ifEmpty { DEFAULT_HOST }
