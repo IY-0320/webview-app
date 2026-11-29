@@ -1211,6 +1211,7 @@ class MainActivity : AppCompatActivity() {
                     r == Probe.UP -> {
                         waking = false
                         if (installing) { installing = false; onboarded = true }
+                        endRestart()
                         enterDream()
                     }
                     r == Probe.KEY -> { waking = false; installing = false; pushState("key") }
@@ -1321,6 +1322,9 @@ class MainActivity : AppCompatActivity() {
 
     private var updating = false
     private var wakeAfterSleep = false
+    /** 업데이트를 받고 껐다 켜는 중이면 받은 버전 날짜. 다시 켜기가 끝나면 비운다 */
+    private var restartDate: String? = null
+    private val RESTART_BUSY = setOf("sleeping", "waking", "checking", "installing")
 
     private fun gitPrelude(): String {
         val f = folder.trim().ifEmpty { DEFAULT_FOLDER }
@@ -1398,6 +1402,7 @@ class MainActivity : AppCompatActivity() {
                     dreamLoadedUrl = null   // 다음에 들어갈 때 새 화면을 불러온다
                     if (up) {
                         pushUpdate("restarting", "local" to date)
+                        restartDate = date
                         wakeAfterSleep = true
                         sleepDream()
                     } else {
@@ -1486,6 +1491,15 @@ class MainActivity : AppCompatActivity() {
         extra.forEach { (k, v) -> o.put(k, v) }
         lastState = o
         js("dl.onState($o)")
+        // 업데이트 뒤 껐다 켜는 중이었는데 그 일이 끝났으면(오류 · 시간 초과 포함) 업데이트 칸도 풀어 준다
+        if (state !in RESTART_BUSY) endRestart()
+    }
+
+    /** 업데이트 뒤 다시 켜기가 끝났다: 업데이트 칸을 "켜는 중…" 에서 "업데이트했어요" 로 (버튼이 다시 눌린다) */
+    private fun endRestart() {
+        val date = restartDate ?: return
+        restartDate = null
+        pushUpdate("done", "local" to date)
     }
 
     private fun js(code: String) {
