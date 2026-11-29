@@ -155,4 +155,5 @@ CLAUDE.md                                                  Claude 세션이 처�
 tools/cdp*.js                                              폰의 WebView 를 개발자 도구로 들여다보는 시험용 스크립트 (디버그 빌드)
 tools/make-sounds.js                                       기본 알림 소리 · 벨소리 만들기 (node tools/make-sounds.js)
 tools/cdplog.js                                            드림랜드 화면의 콘솔 · 오류 · 중계 요청을 받아 적기 (디버그)
+notes/post/                                                깡통 사이트에 올릴 글꾸 (업데이트 기록 · 설정 안내 · APK 받기) · 사진(img/) · 완성본 만드는 inline.cjs
 ```
